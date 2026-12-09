@@ -80,7 +80,7 @@ function clearStart(map: TileMap, s: { x: number; y: number }): void {
       if (Math.hypot(x - s.x, y - s.y) <= START_CLEAR_RADIUS) setIfIn(map, x, y, Terrain.Grass);
 }
 
-function reaches(map: TileMap, a: { x: number; y: number }, b: { x: number; y: number }): boolean {
+export function reaches(map: TileMap, a: { x: number; y: number }, b: { x: number; y: number }): boolean {
   const seen = new Uint8Array(map.w * map.h);
   const stack = [map.idx(a.x, a.y)];
   seen[stack[0]] = 1;
@@ -104,7 +104,7 @@ function reaches(map: TileMap, a: { x: number; y: number }, b: { x: number; y: n
 }
 
 /** Carve a straight shallow ford (L-shaped: horizontal then vertical) between two tiles. */
-function carveFord(map: TileMap, a: { x: number; y: number }, b: { x: number; y: number }): void {
+export function carveFord(map: TileMap, a: { x: number; y: number }, b: { x: number; y: number }): void {
   const sx = Math.sign(b.x - a.x) || 1;
   for (let x = a.x; x !== b.x; x += sx) carveTile(map, x, a.y);
   const sy = Math.sign(b.y - a.y) || 1;

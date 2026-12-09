@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { TileMap, Terrain } from '../../src/sim/map/tilemap';
-import { generateMap } from '../../src/sim/map/generate';
+import { generateMap, carveFord, reaches } from '../../src/sim/map/generate';
 
 describe('TileMap', () => {
   it('passable is false out of bounds', () => {
@@ -74,4 +74,20 @@ describe('generateMap', () => {
       expect(stone).toBeGreaterThanOrEqual(4);
     });
   }
+});
+
+describe('ford fallback', () => {
+  it.each([Terrain.Forest, Terrain.Deep])('carveFord reconnects starts split by a %s wall', (wall) => {
+    const map = new TileMap(64, 64);
+    for (let y = 0; y < 64; y++) for (let x = 30; x < 34; x++) map.set(x, y, wall);
+    const a = { x: 16, y: 16 };
+    const b = { x: 47, y: 47 };
+    expect(reaches(map, a, b)).toBe(false);
+    carveFord(map, a, b);
+    expect(reaches(map, a, b)).toBe(true);
+    for (let y = a.y - 6; y <= a.y + 6; y++)
+      for (let x = a.x - 6; x <= a.x + 6; x++)
+        if (Math.hypot(x - a.x, y - a.y) <= 6) expect(map.terrainAt(x, y)).toBe(Terrain.Grass);
+    expect(map.terrainAt(31, 16)).toBe(Terrain.Shallow);
+  });
 });
