@@ -1,7 +1,7 @@
 # Roman RTS: Design
 
 Date: 2026-12-09
-Status: draft, awaiting approval
+Status: approved by owner 2026-12-09
 Source spec: [`2026-12-09-original-prompt.md`](2026-12-09-original-prompt.md), the owner's build prompt verbatim. This doc calls it "the original prompt". Its tables for resources, age costs, gods, counters, factions, controls, AI, and victory are binding.
 
 ## 1. Intent
