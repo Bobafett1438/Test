@@ -6,6 +6,7 @@ import { generateIcons, iconKey } from './icons';
 import { renderTerrain } from './terrain';
 import { staleIds } from './sprites';
 import { CameraController } from './camera';
+import { InputController } from '../input/InputController';
 
 const FACTION_IDS = Object.keys(FACTIONS);
 const SEED = 1;
@@ -14,10 +15,11 @@ const SPRITE_SCALE = 1.6;
 
 export class GameScene extends Phaser.Scene {
   world!: World;
-  /** Selected entity ids; Task 7 replaces its contents. */
+  /** Selected entity ids; owned and mutated by `controls.selection`. */
   selected = new Set<number>();
   stepper = new FixedStepper(1000 / SIM.tickRate, SIM.maxTicksPerFrame);
   cameraCtl!: CameraController;
+  controls!: InputController;
 
   private sprites = new Map<number, Phaser.GameObjects.Image>();
   private rings!: Phaser.GameObjects.Graphics;
@@ -39,6 +41,7 @@ export class GameScene extends Phaser.Scene {
     const start = this.world.starts[0];
     this.cameraCtl.centerOn(start.x + 0.5, start.y + 0.5);
     this.cameraCtl.getSelectionCenter = () => this.selectionCenter();
+    this.controls = new InputController(this);
 
     if (new URLSearchParams(window.location.search).has('stress')) {
       this.fpsText = this.add.text(8, 8, '', { fontFamily: 'monospace', fontSize: '14px', color: '#fff', backgroundColor: '#000a' }).setScrollFactor(0).setDepth(2e6);
@@ -48,12 +51,13 @@ export class GameScene extends Phaser.Scene {
   update(_time: number, delta: number): void {
     const alpha = this.stepper.advance(delta, () => this.world.step());
     this.cameraCtl.update(delta);
+    this.controls.update();
     this.syncSprites(alpha);
     this.drawRings(alpha);
     if (this.fpsText) this.fpsText.setText(`${this.game.loop.actualFps.toFixed(0)} fps  tick ${this.world.tick}  units ${this.world.entities.size}`);
   }
 
-  private selectionCenter(): { x: number; y: number } | null {
+  selectionCenter(): { x: number; y: number } | null {
     let sx = 0;
     let sy = 0;
     let n = 0;
