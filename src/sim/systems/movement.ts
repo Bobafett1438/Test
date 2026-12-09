@@ -13,7 +13,7 @@ const QUERY_SLACK = 0.25;
 const GOLDEN_ANGLE = 2.399963229728653;
 
 /** Moving from (x0,y0) to (x1,y1) lands on a passable tile without cutting a blocked corner. */
-function canStep(map: TileMap, cls: MoveClass, x0: number, y0: number, x1: number, y1: number): boolean {
+export function canStep(map: TileMap, cls: MoveClass, x0: number, y0: number, x1: number, y1: number): boolean {
   const tx0 = Math.floor(x0);
   const ty0 = Math.floor(y0);
   const tx1 = Math.floor(x1);
@@ -38,12 +38,15 @@ function tryMove(map: TileMap, cls: MoveClass, e: Entity, nx: number, ny: number
 /**
  * Advances every mover along its waypoints by speed × costFactor / tickRate tiles, where
  * costFactor = 1 / costAt(tile under the unit). Units with a pending path stay still.
- * `onArrive` fires when a unit consumes its final waypoint.
+ * `onArrive` fires when a unit consumes its final waypoint. `mover.blocked` is set when terrain
+ * stopped the unit short of its full step this tick.
  */
 export function moveUnits(list: Entity[], map: TileMap, onArrive: (e: Entity) => void): void {
   for (const e of list) {
     const m = e.mover;
-    if (!m || m.pathPending || m.waypoints.length === 0) continue;
+    if (!m) continue;
+    m.blocked = false;
+    if (m.pathPending || m.waypoints.length === 0) continue;
     const cost = map.costAt(m.moveClass, Math.floor(e.x), Math.floor(e.y));
     let budget = (m.speed * (cost === Infinity ? 1 : 1 / cost)) / SIM.tickRate;
     const wps = m.waypoints;
@@ -59,7 +62,10 @@ export function moveUnits(list: Entity[], map: TileMap, onArrive: (e: Entity) =>
       if (budget <= 1e-9) break;
       const mv = Math.min(d, budget);
       budget -= mv;
-      if (!tryMove(map, m.moveClass, e, e.x + (dx / d) * mv, e.y + (dy / d) * mv)) break;
+      if (!tryMove(map, m.moveClass, e, e.x + (dx / d) * mv, e.y + (dy / d) * mv)) {
+        m.blocked = true;
+        break;
+      }
     }
     if (wps.length === 0) {
       m.goal = null;
@@ -71,8 +77,8 @@ export function moveUnits(list: Entity[], map: TileMap, onArrive: (e: Entity) =>
 function nudge(map: TileMap, e: Entity, dx: number, dy: number): void {
   const nx = e.x + dx;
   const ny = e.y + dy;
-  // never push onto an impassable tile: skip the push instead
-  if (!map.passable(e.mover ? e.mover.moveClass : 'land', Math.floor(nx), Math.floor(ny))) return;
+  // never push onto an impassable tile or through a diagonal crack: skip the push instead
+  if (!canStep(map, e.mover ? e.mover.moveClass : 'land', e.x, e.y, nx, ny)) return;
   e.x = nx;
   e.y = ny;
 }

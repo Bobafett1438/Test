@@ -108,4 +108,17 @@ describe('movement', () => {
       for (let j = i + 1; j < us.length; j++) minDist = Math.min(minDist, Math.hypot(us[i].x - us[j].x, us[i].y - us[j].y));
     expect(minDist).toBeGreaterThan(0.3);
   });
+
+  it('separation never pushes a unit through a diagonal crack between two blocked tiles', () => {
+    // a diagonal wall x + y = 9 splits the map; its tiles touch only at corners
+    const m = new TileMap(10, 10);
+    for (let k = 0; k <= 9; k++) m.set(k, 9 - k, Terrain.Forest);
+    const w = worldOn(m);
+    const a = w.spawnUnit('rome_militia', 0, 4.98, 4.98);
+    const b = w.spawnUnit('rome_militia', 0, 4.85, 4.85);
+    for (let t = 0; t < 20; t++) {
+      w.step();
+      for (const u of [a, b]) expect(Math.floor(u.x) + Math.floor(u.y)).toBeLessThan(9);
+    }
+  });
 });

@@ -27,6 +27,35 @@ export interface Mover {
   pathPending: boolean;
   /** One queued destination (tile) processed after the current goal. */
   queuedGoal: Point | null;
+  /** Set by movement when terrain stopped the unit short of its full step this tick. */
+  blocked: boolean;
+  /** Stuck detection state for the current order (see World.checkStuck). */
+  track: StuckTrack;
+}
+
+/** Per-mover progress tracking used to detect and recover units stuck on terrain. */
+export interface StuckTrack {
+  /** The waypoint being tracked; a different `waypoints[0]` means one was consumed. */
+  wp: Point | null;
+  /** Closest distance to `wp` so far. */
+  best: number;
+  /** Consecutive terrain-blocked ticks without progress toward `wp`. */
+  still: number;
+  /** Unblocked ticks without progress toward `wp` (other units in the way). */
+  jam: number;
+  /** Consecutive ticks without line of sight to `wp`. */
+  noLos: number;
+  /** Tile index line of sight was last computed from (-1: recompute). */
+  losTile: number;
+  losOk: boolean;
+  /** A waypoint was consumed since the last re-plan (true before the first one). */
+  advanced: boolean;
+  /** Consecutive re-plans that did not get the unit past a waypoint. */
+  fails: number;
+  /** Re-plans since the unit last got closer to its goal than ever before (by GOAL_GAIN). */
+  repaths: number;
+  /** Closest distance to the goal so far. */
+  goalBest: number;
 }
 
 export interface Entity {
@@ -43,6 +72,20 @@ export interface Entity {
 
 /** Group members farther than this from the group centroid get their own path. */
 const GROUP_RADIUS = 8;
+/** Terrain-blocked ticks without progress before a re-plan; doubled per failed re-plan. */
+const STUCK_TICKS = 10;
+/** Ticks without line of sight to the next waypoint before a re-plan; doubled per failed re-plan. */
+const LOS_TICKS = 5;
+/** Getting this much closer to the waypoint counts as progress. */
+const PROGRESS_EPS = 0.1;
+/** Re-plans in a row that do not get past a waypoint before the unit gives up its goal. */
+const MAX_FAILS = 3;
+/** Re-plans without getting GOAL_GAIN closer to the goal than ever before, before giving up. */
+const MAX_REPATHS = 8;
+const GOAL_GAIN = 2;
+/** A unit held back by other units this close to its goal for JAM_TICKS stops where it is. */
+const JAM_RADIUS = 3;
+const JAM_TICKS = 40;
 const SPATIAL_CELL = 2;
 const MOVE_CLASSES: readonly MoveClass[] = ['land', 'water'];
 
@@ -53,11 +96,26 @@ interface PathRequest {
   /** Each member's final tile. A single-member non-group request is an individual path. */
   members: { id: number; slot: Point }[];
   group: boolean;
+  /** A stuck re-plan: the path keeps its first waypoint (the start tile center) so the unit re-centers. */
+  repath: boolean;
   /** Created lazily when first served, so queued requests hold no search buffers. */
   search: PathSearch | null;
 }
 
 const center = (t: Point): Point => ({ x: t.x + 0.5, y: t.y + 0.5 });
+const newTrack = (): StuckTrack => ({
+  wp: null,
+  best: Infinity,
+  still: 0,
+  jam: 0,
+  noLos: 0,
+  losTile: -1,
+  losOk: true,
+  advanced: true,
+  fails: 0,
+  repaths: 0,
+  goalBest: Infinity,
+});
 const tileOf = (p: Point): Point => ({ x: Math.floor(p.x), y: Math.floor(p.y) });
 
 export class World {
@@ -102,7 +160,16 @@ export class World {
       prevX: x,
       prevY: y,
       radius: def.radius,
-      mover: { speed: def.speed, moveClass: def.moveClass, waypoints: [], goal: null, pathPending: false, queuedGoal: null },
+      mover: {
+        speed: def.speed,
+        moveClass: def.moveClass,
+        waypoints: [],
+        goal: null,
+        pathPending: false,
+        queuedGoal: null,
+        blocked: false,
+        track: newTrack(),
+      },
     };
     this.entities.set(e.id, e);
     this.list.push(e);
@@ -135,6 +202,7 @@ export class World {
     this.servePaths();
     moveUnits(this.list, this.map, this.onArrive);
     separate(this.list, this.map, this.grid, this.scratch);
+    this.checkStuck();
     this.tick++;
   }
 
@@ -193,6 +261,7 @@ export class World {
     m.goal = null;
     m.pathPending = false;
     m.queuedGoal = null;
+    m.track = newTrack();
   }
 
   private regionOf(cls: MoveClass, p: Point): number {
@@ -236,7 +305,7 @@ export class World {
     const target = this.snap(cls, region, rawTarget);
     const slots = formationSlots(this.map, cls, target, members.length, { labels: this.regions[cls], id: region });
     const start = this.snap(cls, region, tileOf({ x: cx, y: cy }));
-    const req: PathRequest = { cls, from: start, to: target, members: [], group: true, search: null };
+    const req: PathRequest = { cls, from: start, to: target, members: [], group: true, repath: false, search: null };
     const taken = new Uint8Array(slots.length);
 
     for (const e of members) {
@@ -268,7 +337,7 @@ export class World {
     if (req.members.length) this.queue.push(req);
   }
 
-  private requestIndividual(e: Entity, tile: Point): void {
+  private requestIndividual(e: Entity, tile: Point, repath = false): void {
     const m = e.mover as Mover;
     const goal = this.snap(m.moveClass, this.regionOf(m.moveClass, e), tile);
     const req: PathRequest = {
@@ -277,6 +346,7 @@ export class World {
       to: goal,
       members: [{ id: e.id, slot: goal }],
       group: false,
+      repath,
       search: null,
     };
     m.waypoints = [];
@@ -288,6 +358,7 @@ export class World {
 
   private arrive(e: Entity): void {
     const m = e.mover as Mover;
+    m.track = newTrack();
     const next = m.queuedGoal;
     if (!next) return;
     m.queuedGoal = null;
@@ -334,7 +405,8 @@ export class World {
     const m = e.mover as Mover;
     const wps = smoothPath(this.map, r.cls, res.tiles);
     const here = tileOf(e);
-    if (wps.length > 1 && res.tiles[0].x === here.x && res.tiles[0].y === here.y) wps.shift();
+    // a re-plan keeps the start tile center: from there every segment is in line of sight
+    if (!r.repath && wps.length > 1 && res.tiles[0].x === here.x && res.tiles[0].y === here.y) wps.shift();
     m.pathPending = false;
     m.waypoints = wps;
     m.goal = wps.length ? wps[wps.length - 1] : null;
@@ -370,5 +442,87 @@ export class World {
       m.goal = slotC;
       m.pathPending = false;
     }
+  }
+
+  // ---- stuck recovery ----
+
+  /**
+   * Re-plans units that stopped making progress against terrain (STUCK_TICKS) or lost line of
+   * sight to their next waypoint (LOS_TICKS), e.g. after separation pushed them off their line.
+   * Thresholds double per re-plan that did not get the unit past a waypoint; after MAX_FAILS
+   * such re-plans, or MAX_REPATHS without reaching a new best distance to the goal, the unit
+   * gives up its goal (and moves on to a queued order). A unit held back by other units within
+   * JAM_RADIUS of its goal for JAM_TICKS also stops: close enough, the crowd is in the way.
+   */
+  private checkStuck(): void {
+    for (const e of this.list) {
+      const m = e.mover;
+      if (!m || m.pathPending || m.waypoints.length === 0 || !m.goal) continue;
+      const t = m.track;
+      const wp = m.waypoints[0];
+      const d = Math.hypot(wp.x - e.x, wp.y - e.y);
+      if (t.wp !== wp) {
+        if (t.wp !== null) {
+          t.advanced = true;
+          t.fails = 0;
+        }
+        t.wp = wp;
+        t.best = d;
+        t.still = 0;
+        t.jam = 0;
+        t.noLos = 0;
+        t.losTile = -1;
+      } else if (d < t.best - PROGRESS_EPS) {
+        t.best = d;
+        t.still = 0;
+        t.jam = 0;
+      } else if (m.blocked) {
+        t.still++;
+      } else {
+        t.jam++;
+      }
+      const gd = Math.hypot(m.goal.x - e.x, m.goal.y - e.y);
+      if (gd < t.goalBest - GOAL_GAIN) {
+        t.goalBest = gd;
+        t.repaths = 0;
+      }
+
+      const here = tileOf(e);
+      const ti = this.map.idx(here.x, here.y);
+      if (t.losTile !== ti) {
+        t.losTile = ti;
+        t.losOk = lineOfSight(this.map, m.moveClass, here, tileOf(wp));
+      }
+      t.noLos = t.losOk ? 0 : t.noLos + 1;
+
+      if (t.jam >= JAM_TICKS && gd <= JAM_RADIUS) this.giveUp(e);
+      else if (t.still >= STUCK_TICKS << t.fails || t.noLos >= LOS_TICKS << t.fails) this.unstick(e);
+    }
+  }
+
+  /** Stops the unit where it is and moves on to any queued order. */
+  private giveUp(e: Entity): void {
+    const m = e.mover as Mover;
+    m.waypoints = [];
+    m.goal = null;
+    this.arrive(e);
+  }
+
+  private unstick(e: Entity): void {
+    const m = e.mover as Mover;
+    const t = m.track;
+    if (!t.advanced) t.fails++;
+    if (t.fails >= MAX_FAILS || t.repaths >= MAX_REPATHS) {
+      this.giveUp(e);
+      return;
+    }
+    const goal = tileOf(m.goal as Point);
+    t.repaths++;
+    t.advanced = false;
+    t.wp = null;
+    t.still = 0;
+    t.noLos = 0;
+    t.losTile = -1;
+    this.requestIndividual(e, goal, true);
   }
 }
