@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import { GameScene } from './render/GameScene';
+import './ui/hud.css';
 
 new Phaser.Game({
   type: Phaser.AUTO,

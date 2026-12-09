@@ -7,6 +7,7 @@ import { renderTerrain } from './terrain';
 import { staleIds } from './sprites';
 import { CameraController } from './camera';
 import { InputController } from '../input/InputController';
+import { Hud, applySpeedKey } from '../ui/hud';
 
 const FACTION_IDS = Object.keys(FACTIONS);
 const SEED = 1;
@@ -23,7 +24,8 @@ export class GameScene extends Phaser.Scene {
 
   private sprites = new Map<number, Phaser.GameObjects.Image>();
   private rings!: Phaser.GameObjects.Graphics;
-  private fpsText: Phaser.GameObjects.Text | null = null;
+  private hud: Hud | null = null;
+  private resumeSpeed = 1;
 
   constructor() {
     super('game');
@@ -43,9 +45,13 @@ export class GameScene extends Phaser.Scene {
     this.cameraCtl.getSelectionCenter = () => this.selectionCenter();
     this.controls = new InputController(this);
 
-    if (new URLSearchParams(window.location.search).has('stress')) {
-      this.fpsText = this.add.text(8, 8, '', { fontFamily: 'monospace', fontSize: '14px', color: '#fff', backgroundColor: '#000a' }).setScrollFactor(0).setDepth(2e6);
-    }
+    const hudRoot = document.getElementById('hud');
+    if (hudRoot) this.hud = new Hud(hudRoot);
+    this.input.keyboard?.on('keydown', (ev: KeyboardEvent) => {
+      const next = applySpeedKey({ speed: this.stepper.speed, resume: this.resumeSpeed }, ev.key);
+      this.stepper.speed = next.speed;
+      this.resumeSpeed = next.resume;
+    });
   }
 
   update(_time: number, delta: number): void {
@@ -54,7 +60,9 @@ export class GameScene extends Phaser.Scene {
     this.controls.update();
     this.syncSprites(alpha);
     this.drawRings(alpha);
-    if (this.fpsText) this.fpsText.setText(`${this.game.loop.actualFps.toFixed(0)} fps  tick ${this.world.tick}  units ${this.world.entities.size}`);
+    const fps = this.game.loop.actualFps;
+    (window as unknown as { __fps: number }).__fps = fps;
+    this.hud?.update(this.world, this.controls.selection, fps, this.stepper.speed);
   }
 
   selectionCenter(): { x: number; y: number } | null {
