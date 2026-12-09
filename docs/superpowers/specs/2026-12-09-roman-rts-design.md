@@ -2,6 +2,7 @@
 
 Date: 2026-12-09
 Status: draft, awaiting approval
+Source spec: [`2026-12-09-original-prompt.md`](2026-12-09-original-prompt.md), the owner's build prompt verbatim. This doc calls it "the original prompt". Its tables for resources, age costs, gods, counters, factions, controls, AI, and victory are binding.
 
 ## 1. Intent
 
@@ -17,7 +18,7 @@ A single-player browser real-time strategy game. The player commands Rome agains
 
 - Ten milestones, each shipped as a playable build before the next starts (section 9).
 - Game rules are deterministic, data-driven, and unit tested.
-- 60 fps with 200 units on screen.
+- 60 fps with 200 units on screen. Builder's reading: the whole world (both sides at the 200 cap, about 400 units plus projectiles) keeps ticking at 20/s, and 60 fps holds with 200 of them in view. M4 profiling must prove both parts.
 - After each milestone, a short note to the owner: what works, what is stubbed, what is next.
 
 **Non-goals**
@@ -86,7 +87,9 @@ e2e/              one Playwright smoke test: page boots, no console errors
 
 Milestone 1 delivers the map, camera, selection, movement, and pathfinding.
 
-**Map.** A 128 × 128 tile grid with 32 px tiles. Terrain is grass, forest (impassable, and wood later), shallow water (impassable to land units), deep water, and a gold or stone deposit marker (impassable, used in M2). A seeded generator places a start area for each side, forest clumps, a lake or river, and a few deposits. A start area is always open ground and always connected to the enemy's start area. Passability is a `Uint8Array`.
+**Map.** A 128 × 128 tile grid with 32 px tiles. Terrain is grass, forest (impassable, and wood later), shallow water (passable to land units at reduced speed, and to ships), deep water (ships only), and a gold or stone deposit marker (impassable, used in M2). A seeded generator places a start area for each side, forest clumps, a lake or river, and a few deposits. A start area is always open ground and always connected to the enemy's start area by land.
+
+**Passability by movement class.** The original prompt includes ships (dock, fishing, trireme, war galleys, and Neptune's naval bonus), so passability is stored as one `Uint8Array` per movement class (`land`, `water`) from M1 onward, and A* takes the class as a parameter. M1 ships only land units, but the grid shape will not need redoing when the navy arrives in M3 and M4.
 
 **Camera.** Arrow keys and WASD pan the view, as do screen-edge scrolling (toggleable) and middle-mouse drag. The mouse wheel zooms between 0.5x and 2x, toward the cursor. The camera is clamped to the map. Space centers on the current selection.
 
@@ -125,6 +128,9 @@ These items are settled now so M1 does not paint them into a corner. Exact numbe
 - **Combat (M4).** Counter multipliers live in `counters.json`, keyed by attacker class and target class (the table from the prompt), with a default of 1.0. Melee and pierce armor are separate. Projectiles are simulated and can miss moving targets. Fog of war is a per-player grid with three states (unexplored, explored, visible), recomputed every 4 ticks from unit sight. A minimap with fog arrives here. **Profiling happens at M4** with 200 units, and the results go in the milestone note.
 - **Ages (M5).** The four Roman ages (Kingdom, Republic, Legion, Empire) use the costs in the prompt. Rivals have their own age names. A tech tree in JSON lists prerequisites by age and building.
 - **Gods (M6).** The god pick at Republic, Legion, and Empire grants a power, a passive, and a myth unit. Each power has a favor cost and a cooldown, and every recast costs 25% more than the last. The Wonder phase lowers cost and cooldown. Rome earns favor from workers praying at temples, capped at 200. Historical mode turns off gods, favor, and myth units. Heroes beat myth units.
+- **Rival gods (M7, M9).** The original prompt names only Roman gods. Each rival gets its own pair per age, drawn from its own culture's mythology, and the AI picks gods too. Before M7, the builder proposes the rival god lists to the owner for approval, since they are new content.
+- **Heroes (M6).** Heroes become available in Legion (Rome's is the Centurion), with a limit of one alive at a time per hero type. Relic carrying is a hero ability. Both rules are the builder's call.
+- **Relics (M6).** One relic per 32 × 32 tiles of map, at least 3. Placement is seeded, away from the start areas. This is the builder's call.
 - **Factions (M7, M9).** A shared base roster plus unique units, one economy bonus, and one military bonus per faction, as the prompt lists. Each rival earns favor its own way (prayer, kills, sacred groves, trade caravans).
 - **AI (M8).** A scripted state machine that issues ordinary Commands: keep producing workers, split them by need, age up on a timer per difficulty, scout and counter the player's army mix, attack in growing waves, and cast powers on clustered targets. Easy, Normal, and Hard differ in timing and decision quality. Hard gets no free resources.
 - **Victory.** Conquest (all enemy town centers and forts destroyed), Wonder (held for 5 minutes), and Relic (optional; all relics in temples for 5 minutes).
@@ -162,3 +168,6 @@ These were not specified by the owner. They are proposals and can be changed.
 - Synthesized sound effects, not recorded audio files.
 - Faction colors as listed in section 6.
 - Exact hotkeys, apart from those in the prompt.
+- Performance target as stated in section 2 (whole world ticking, 200 units in view).
+- Shallow water is wadeable by land units. Passability is kept per movement class from M1.
+- Hero cap, relic carrying, and relic count (section 7).
