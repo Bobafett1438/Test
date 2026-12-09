@@ -120,6 +120,11 @@ export class World {
     return n;
   }
 
+  /** Raw path-queue length, superseded entries included (they are dropped as orders are applied). */
+  get pathQueueLength(): number {
+    return this.queue.length;
+  }
+
   step(): void {
     for (const e of this.list) {
       e.prevX = e.x;

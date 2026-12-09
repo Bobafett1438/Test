@@ -52,6 +52,7 @@ describe('World', () => {
     w.step();
     expect(w.pendingPathRequests).toBeGreaterThan(0);
     expect(w.pendingPathRequests).toBeLessThanOrEqual(10);
+    expect(w.pathQueueLength).toBeLessThanOrEqual(10);
     expect(w.lastTickExpanded).toBeLessThanOrEqual(SIM.pathBudget);
     for (let t = 0; t < 400 && w.pendingPathRequests > 0; t++) {
       w.step();
@@ -59,6 +60,57 @@ describe('World', () => {
     }
     expect(w.pendingPathRequests).toBe(0);
     for (const id of ids) expect(w.entities.get(id)!.mover!.pathPending).toBe(false);
+  });
+
+  it('superseded requests spend no expansions', () => {
+    const m = new TileMap(128, 128);
+    for (let y = 0; y < 127; y++) m.set(64, y, Terrain.Deep);
+    const w = worldOn(m);
+    const e = w.spawnUnit('rome_militia', 0, 10.5, 5.5);
+    // an expensive search across the wall, immediately replaced by a trivial one
+    w.issue({ kind: 'move', ids: [e.id], x: 120, y: 5 });
+    w.issue({ kind: 'move', ids: [e.id], x: 12, y: 5 });
+    w.step();
+    expect(w.pathQueueLength).toBe(0);
+    expect(w.lastTickExpanded).toBeLessThan(10);
+    expect(e.mover!.goal).toEqual({ x: 12.5, y: 5.5 });
+  });
+
+  it('re-ordering or stopping members of a pending group drops them from the group request', () => {
+    const m = new TileMap(128, 128);
+    for (let y = 0; y < 127; y++) m.set(64, y, Terrain.Deep);
+    const w = worldOn(m);
+    const units = [];
+    for (let i = 0; i < 10; i++) units.push(w.spawnUnit('rome_militia', 0, 10.5 + (i % 5), 5.5 + Math.floor(i / 5)));
+    const [a, b, ...rest] = units;
+    w.issue({ kind: 'move', ids: units.map((u) => u.id), x: 120, y: 5 });
+    w.step();
+    // the group search spans several ticks
+    expect(w.pathQueueLength).toBe(1);
+    for (const u of units) expect(u.mover!.pathPending).toBe(true);
+
+    w.issue({ kind: 'move', ids: [a.id], x: 20, y: 40 });
+    w.issue({ kind: 'stop', ids: [b.id] });
+    w.step();
+    // live requests: the group (8 members left) and A's own request, still queued behind it
+    expect(w.pathQueueLength).toBe(2);
+    expect(rest[0].mover!.pathPending).toBe(true);
+    expect(b.mover!.pathPending).toBe(false);
+    const bx = b.x;
+    const by = b.y;
+
+    for (let t = 0; t < 4000 && rest.some((u) => u.mover!.goal !== null || u.mover!.pathPending); t++) {
+      w.step();
+      expect(w.lastTickExpanded).toBeLessThanOrEqual(SIM.pathBudget);
+    }
+    expect(Math.hypot(a.x - 20.5, a.y - 40.5)).toBeLessThan(0.2);
+    expect([b.x, b.y]).toEqual([bx, by]);
+    expect(b.mover!.waypoints).toEqual([]);
+    expect(b.mover!.goal).toBeNull();
+    for (const u of rest) {
+      expect(u.mover!.goal).toBeNull();
+      expect(Math.hypot(u.x - 120.5, u.y - 5.5)).toBeLessThan(3);
+    }
   });
 
   it('a unit waiting on a pending path stays still', () => {
