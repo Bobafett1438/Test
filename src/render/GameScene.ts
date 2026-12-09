@@ -4,6 +4,7 @@ import { World } from '../sim/world';
 import { FixedStepper } from '../sim/loop';
 import { generateIcons, iconKey } from './icons';
 import { renderTerrain } from './terrain';
+import { staleIds } from './sprites';
 import { CameraController } from './camera';
 
 const FACTION_IDS = Object.keys(FACTIONS);
@@ -80,13 +81,9 @@ export class GameScene extends Phaser.Scene {
       const y = (e.prevY + (e.y - e.prevY) * alpha) * ts;
       s.setPosition(x, y).setDepth(y);
     }
-    if (this.sprites.size > this.world.entities.size) {
-      for (const [id, s] of this.sprites) {
-        if (!this.world.entities.has(id)) {
-          s.destroy();
-          this.sprites.delete(id);
-        }
-      }
+    for (const id of staleIds(this.sprites.keys(), this.world.entities)) {
+      this.sprites.get(id)?.destroy();
+      this.sprites.delete(id);
     }
   }
 
@@ -131,7 +128,7 @@ export class GameScene extends Phaser.Scene {
       ['rome_scout', 3],
     ];
     const total = roster.reduce((n, [, c]) => n + c, 0);
-    // skip the center tile cluster so units fan out around the start, in ring order per type
+    // nearest free tiles to the start (skipping the start tile itself), one unit per tile, types in contiguous bands
     const tiles = this.freeTiles(start, total + (stress ? 200 : 0), 1);
     let i = 0;
     for (const [type, count] of roster) {
