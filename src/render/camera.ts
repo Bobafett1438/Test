@@ -1,12 +1,12 @@
 import Phaser from 'phaser';
 import { SIM } from '../data';
+import { wheelZoomFactor } from './zoom';
 
 export const MIN_ZOOM = 0.5;
 export const MAX_ZOOM = 2;
 /** Pan speed in screen px per second (independent of zoom). */
 const PAN_SPEED = 900;
 const EDGE_PX = 8;
-const ZOOM_STEP = 1.15;
 
 export type SelectionCenter = () => { x: number; y: number } | null;
 
@@ -53,7 +53,10 @@ export class CameraController {
       this.edgeScroll = !this.edgeScroll;
     });
 
-    scene.input.on('wheel', (p: Phaser.Input.Pointer, _o: unknown, _dx: number, dy: number) => this.zoomAt(p.x, p.y, dy < 0 ? ZOOM_STEP : 1 / ZOOM_STEP));
+    scene.input.on('wheel', (p: Phaser.Input.Pointer, _o: unknown, _dx: number, dy: number) => {
+      const mode = p.event instanceof WheelEvent ? p.event.deltaMode : 0;
+      this.zoomAt(p.x, p.y, wheelZoomFactor(dy, mode));
+    });
     scene.input.on('pointermove', (p: Phaser.Input.Pointer) => {
       this.pointerInside = true;
       if (!p.middleButtonDown()) return;

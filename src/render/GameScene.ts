@@ -7,7 +7,7 @@ import { renderTerrain } from './terrain';
 import { staleIds } from './sprites';
 import { CameraController } from './camera';
 import { InputController } from '../input/InputController';
-import { Hud, applySpeedKey } from '../ui/hud';
+import { Hud, applySpeedKey, isPlainKeypress } from '../ui/hud';
 
 const FACTION_IDS = Object.keys(FACTIONS);
 const SEED = 1;
@@ -48,6 +48,7 @@ export class GameScene extends Phaser.Scene {
     const hudRoot = document.getElementById('hud');
     if (hudRoot) this.hud = new Hud(hudRoot);
     this.input.keyboard?.on('keydown', (ev: KeyboardEvent) => {
+      if (!isPlainKeypress(ev)) return;
       const next = applySpeedKey({ speed: this.stepper.speed, resume: this.resumeSpeed }, ev.key);
       this.stepper.speed = next.speed;
       this.resumeSpeed = next.resume;

@@ -4,6 +4,8 @@ import { MinHeap } from '../../src/sim/path/heap';
 import { findPath, nearestPassable, PathSearch } from '../../src/sim/path/astar';
 import { labelRegions, nearestInRegion } from '../../src/sim/path/regions';
 import { smoothPath } from '../../src/sim/path/smooth';
+import { generateMap } from '../../src/sim/map/generate';
+import { Rng } from '../../src/sim/rng';
 
 const octileDist = (a: { x: number; y: number }, b: { x: number; y: number }) => {
   const dx = Math.abs(a.x - b.x);
@@ -153,6 +155,49 @@ describe('smoothPath', () => {
         expect(m.passable('land', Math.floor(px), Math.floor(py))).toBe(true);
       }
     }
+  });
+});
+
+/** True when the unit center, walking the waypoints, ever stands on a shallow tile (sampled every 0.05). */
+function wades(m: TileMap, wps: { x: number; y: number }[]): boolean {
+  for (let i = 1; i < wps.length; i++) {
+    const a = wps[i - 1];
+    const b = wps[i];
+    const steps = Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / 0.05);
+    for (let k = 0; k <= steps; k++) {
+      const t = steps === 0 ? 0 : k / steps;
+      if (m.terrainAt(Math.floor(a.x + (b.x - a.x) * t), Math.floor(a.y + (b.y - a.y) * t)) === Terrain.Shallow) return true;
+    }
+  }
+  return false;
+}
+
+describe('smoothPath keeps dry paths dry', () => {
+  it('a dry A* path past a shallow block is not shortcut through the water', () => {
+    // A* hugs the shallow block's corners; the straight shortcut from the start clips the block
+    const m = new TileMap(20, 20);
+    for (let y = 5; y < 15; y++) for (let x = 8; x < 12; x++) m.set(x, y, Terrain.Shallow);
+    const r = findPath(m, 'land', { x: 2, y: 3 }, { x: 18, y: 16 }, 4000)!;
+    expect(r.tiles.every((t) => m.terrainAt(t.x, t.y) === Terrain.Grass)).toBe(true);
+    expect(wades(m, smoothPath(m, 'land', r.tiles))).toBe(false);
+  });
+
+  it('on generated maps, smoothing never routes a dry A* path through shallow water', () => {
+    let dryPaths = 0;
+    for (const seed of [1, 2, 3]) {
+      const m = generateMap(seed, 128).map;
+      const rng = new Rng(seed);
+      for (let k = 0; k < 150; k++) {
+        const a = { x: rng.int(0, 128), y: rng.int(0, 128) };
+        const b = { x: a.x + rng.int(-30, 31), y: a.y + rng.int(-30, 31) };
+        if (!m.passable('land', a.x, a.y) || !m.passable('land', b.x, b.y)) continue;
+        const r = findPath(m, 'land', a, b, 1e6)!;
+        if (r.tiles.some((t) => m.terrainAt(t.x, t.y) === Terrain.Shallow)) continue;
+        dryPaths++;
+        expect(wades(m, smoothPath(m, 'land', r.tiles))).toBe(false);
+      }
+    }
+    expect(dryPaths).toBeGreaterThan(50);
   });
 });
 

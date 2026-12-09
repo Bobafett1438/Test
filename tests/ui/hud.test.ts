@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { World } from '../../src/sim/world';
-import { applySpeedKey, groupSelection } from '../../src/ui/hud';
+import { UNITS } from '../../src/data';
+import { applySpeedKey, groupSelection, isPlainKeypress, unitTile } from '../../src/ui/hud';
 
 const start = { speed: 1, resume: 1 };
 
@@ -48,5 +49,25 @@ describe('groupSelection', () => {
       { type: 'rome_spear', count: 3 },
       { type: 'rome_archer', count: 1 },
     ]);
+  });
+});
+
+describe('isPlainKeypress', () => {
+  const ev = { ctrlKey: false, metaKey: false, repeat: false };
+  it('accepts a plain key press', () => {
+    expect(isPlainKeypress(ev)).toBe(true);
+  });
+  it('rejects Ctrl/Cmd chords (browser zoom, print) and auto-repeat', () => {
+    expect(isPlainKeypress({ ...ev, ctrlKey: true })).toBe(false);
+    expect(isPlainKeypress({ ...ev, metaKey: true })).toBe(false);
+    expect(isPlainKeypress({ ...ev, repeat: true })).toBe(false);
+  });
+});
+
+describe('unitTile', () => {
+  it('uses the unit display name as tooltip, not the icon id', () => {
+    const html = unitTile(UNITS.rome_worker);
+    expect(html).toContain(`title="${UNITS.rome_worker.name}"`);
+    expect(html).not.toContain(`title="${UNITS.rome_worker.icon}"`);
   });
 });

@@ -1,4 +1,5 @@
 import { UNITS } from '../data';
+import type { UnitDef } from '../data';
 import type { Selection } from '../input/selection';
 import type { World } from '../sim/world';
 
@@ -21,6 +22,11 @@ export function applySpeedKey(s: SpeedState, key: string): SpeedState {
   const i = Math.min(Math.max(SPEEDS.indexOf(cur as (typeof SPEEDS)[number]) + dir, 0), SPEEDS.length - 1);
   // stepping while paused changes the resume speed but stays paused
   return s.speed === 0 ? { speed: 0, resume: SPEEDS[i] } : { speed: SPEEDS[i], resume: SPEEDS[i] };
+}
+
+/** Game hotkeys only react to plain presses: not Ctrl/Cmd chords (browser zoom, print) and not auto-repeat. */
+export function isPlainKeypress(ev: Pick<KeyboardEvent, 'ctrlKey' | 'metaKey' | 'repeat'>): boolean {
+  return !ev.ctrlKey && !ev.metaKey && !ev.repeat;
 }
 
 export interface SelectionGroup {
@@ -79,9 +85,11 @@ const RESOURCES = [
 
 const esc = (s: string): string => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 
-function unitTile(icon: string, count?: number): string {
+/** A unit portrait tile; its tooltip is the unit's display name. */
+export function unitTile(def: UnitDef, count?: number): string {
+  const icon = def.icon;
   const badge = count && count > 1 ? `<b class="tile-n">${count}</b>` : '';
-  return `<span class="tile" title="${esc(icon)}"><svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="30" fill="#15110d"/><circle cx="32" cy="32" r="26.5" fill="#b3202a"/><circle cx="24" cy="23" r="13" fill="#fff" opacity=".14"/>${UNIT_GLYPHS[icon] ?? ''}</svg>${badge}</span>`;
+  return `<span class="tile" title="${esc(def.name)}"><svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="30" fill="#15110d"/><circle cx="32" cy="32" r="26.5" fill="#b3202a"/><circle cx="24" cy="23" r="13" fill="#fff" opacity=".14"/>${UNIT_GLYPHS[icon] ?? ''}</svg>${badge}</span>`;
 }
 
 export class Hud {
@@ -139,13 +147,13 @@ export class Hud {
     const banner = `<div class="banner" aria-label="${total} selected"><span class="sel-count">${total}</span></div>`;
     if (total === 1) {
       const def = UNITS[groups[0].type];
-      this.selEl.innerHTML = `${banner}<div class="single">${unitTile(def.icon)}<div class="who"><h2>${esc(def.name)}</h2><p>${esc(ROLE_NAMES[def.role] ?? def.role)}</p></div></div>`;
+      this.selEl.innerHTML = `${banner}<div class="single">${unitTile(def)}<div class="who"><h2>${esc(def.name)}</h2><p>${esc(ROLE_NAMES[def.role] ?? def.role)}</p></div></div>`;
       return;
     }
     const tiles = groups
       .map((g) => {
         const def = UNITS[g.type];
-        return `<div class="group" title="${esc(def.name)}">${unitTile(def.icon, g.count)}<span class="group-name">${esc(def.name)}</span></div>`;
+        return `<div class="group" title="${esc(def.name)}">${unitTile(def, g.count)}<span class="group-name">${esc(def.name)}</span></div>`;
       })
       .join('');
     this.selEl.innerHTML = `${banner}<div class="groups">${tiles}</div>`;
