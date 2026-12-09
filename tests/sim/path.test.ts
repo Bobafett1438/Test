@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { TileMap, Terrain } from '../../src/sim/map/tilemap';
 import { MinHeap } from '../../src/sim/path/heap';
-import { findPath, nearestPassable } from '../../src/sim/path/astar';
+import { findPath, nearestPassable, PathSearch } from '../../src/sim/path/astar';
+import { labelRegions, nearestInRegion } from '../../src/sim/path/regions';
 import { smoothPath } from '../../src/sim/path/smooth';
 
 const octileDist = (a: { x: number; y: number }, b: { x: number; y: number }) => {
@@ -152,5 +153,70 @@ describe('smoothPath', () => {
         expect(m.passable('land', Math.floor(px), Math.floor(py))).toBe(true);
       }
     }
+  });
+});
+
+describe('PathSearch (resumable)', () => {
+  it('finishes a detour search across several budgeted steps', () => {
+    const m = new TileMap(128, 128);
+    for (let y = 0; y < 120; y++) m.set(64, y, Terrain.Deep);
+    const ps = new PathSearch(m, 'land', { x: 10, y: 10 }, { x: 120, y: 10 });
+    let res = null;
+    let steps = 0;
+    let prev = 0;
+    let nullSteps = 0;
+    while (!res && steps < 500) {
+      res = ps.step(200);
+      steps++;
+      expect(ps.expandedTotal - prev).toBeLessThanOrEqual(200);
+      prev = ps.expandedTotal;
+      if (!res) nullSteps++;
+    }
+    expect(nullSteps).toBeGreaterThan(0);
+    expect(res!.reachedGoal).toBe(true);
+    expect(ps.expandedTotal).toBeGreaterThan(200);
+  });
+
+  it('out-of-bounds or impassable start yields an empty unreached path', () => {
+    const m = new TileMap(8, 8);
+    m.set(2, 2, Terrain.Deep);
+    const empty = { tiles: [], reachedGoal: false, expanded: 0 };
+    expect(findPath(m, 'land', { x: -1, y: 0 }, { x: 5, y: 5 }, 100)).toEqual(empty);
+    expect(findPath(m, 'land', { x: 2, y: 2 }, { x: 5, y: 5 }, 100)).toEqual(empty);
+  });
+});
+
+describe('regions', () => {
+  it('labels an enclosed pocket apart from the outside and Forest as -1', () => {
+    const m = new TileMap(12, 12);
+    for (let i = 3; i <= 7; i++) {
+      m.set(i, 3, Terrain.Forest);
+      m.set(i, 7, Terrain.Forest);
+      m.set(3, i, Terrain.Forest);
+      m.set(7, i, Terrain.Forest);
+    }
+    const r = labelRegions(m, 'land');
+    expect(r[m.idx(5, 5)]).toBeGreaterThanOrEqual(0);
+    expect(r[m.idx(0, 0)]).toBeGreaterThanOrEqual(0);
+    expect(r[m.idx(5, 5)]).not.toBe(r[m.idx(0, 0)]);
+    expect(r[m.idx(3, 3)]).toBe(-1);
+  });
+
+  it('nearestInRegion snaps forest and lake-pocket goals to the unit region', () => {
+    const m = new TileMap(16, 16);
+    for (let y = 8; y < 13; y++) for (let x = 8; x < 13; x++) m.set(x, y, Terrain.Forest);
+    const r = labelRegions(m, 'land');
+    const outside = r[m.idx(0, 0)];
+    const snapped = nearestInRegion(m, 'land', r, outside, { x: 10, y: 10 }, 10)!;
+    expect(r[m.idx(snapped.x, snapped.y)]).toBe(outside);
+    expect(Math.max(Math.abs(snapped.x - 10), Math.abs(snapped.y - 10))).toBe(3);
+
+    // lake pocket (deep) with the unit outside: goal in the lake snaps to the shore
+    const m2 = new TileMap(12, 12);
+    for (let y = 4; y < 8; y++) for (let x = 4; x < 8; x++) m2.set(x, y, Terrain.Deep);
+    const r2 = labelRegions(m2, 'land');
+    const shore = nearestInRegion(m2, 'land', r2, r2[m2.idx(0, 0)], { x: 5, y: 5 }, 10)!;
+    expect(m2.terrainAt(shore.x, shore.y)).toBe(Terrain.Grass);
+    expect(Math.max(Math.abs(shore.x - 5), Math.abs(shore.y - 5))).toBe(2);
   });
 });
