@@ -1,0 +1,7 @@
+{
+  "rome": { "name": "Rome", "color": "#b3202a" },
+  "greeks": { "name": "Greeks", "color": "#2f5fb3" },
+  "gauls": { "name": "Gauls", "color": "#2f8f3a" },
+  "britons": { "name": "Britons", "color": "#6b3fa0" },
+  "northafrica": { "name": "North Africa", "color": "#d1a12a" }
+}

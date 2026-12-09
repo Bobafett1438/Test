@@ -1,0 +1,9 @@
+{
+  "tickRate": 20,
+  "maxTicksPerFrame": 5,
+  "pathBudget": 4000,
+  "mapSize": 128,
+  "tileSize": 32,
+  "separationStrength": 0.5,
+  "shallowWaterSpeed": 0.6
+}

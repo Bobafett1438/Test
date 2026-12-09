@@ -1,0 +1,7 @@
+{
+  "rome_worker": { "id": "rome_worker", "name": "Colonist", "role": "worker", "speed": 1.6, "radius": 0.3, "sight": 4, "moveClass": "land", "icon": "hammer" },
+  "rome_militia": { "id": "rome_militia", "name": "Town Guard", "role": "sword", "speed": 1.4, "radius": 0.3, "sight": 4, "moveClass": "land", "icon": "helmet" },
+  "rome_spear": { "id": "rome_spear", "name": "Pikeman", "role": "spear", "speed": 1.4, "radius": 0.3, "sight": 4, "moveClass": "land", "icon": "spear" },
+  "rome_archer": { "id": "rome_archer", "name": "Bowman", "role": "archer", "speed": 1.5, "radius": 0.3, "sight": 6, "moveClass": "land", "icon": "bow" },
+  "rome_scout": { "id": "rome_scout", "name": "Outrider", "role": "cavalry", "speed": 3.0, "radius": 0.4, "sight": 8, "moveClass": "land", "icon": "horse" }
+}
