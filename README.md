@@ -27,7 +27,7 @@ Open the game with `?stress=1` appended to the URL to start the stress scene (20
 | Left-drag (box) | Select units in the box. Shift adds them to the selection. |
 | Double-click a unit | Select all visible units of the same type. Shift adds them. |
 | Right-click | Move the selected units to the clicked point |
-| Shift + right-click | Queue a move after the current order |
+| Shift + right-click | Queue a waypoint. Each Shift+right-click adds one more, visited in order once the current move is done. Every unit keeps its own place in the formation at each waypoint and walks on as soon as it reaches its own spot. Idle units start right away. |
 | Ctrl + 1–9 | Assign the selected units to control group 1–9 |
 | 1–9 | Recall control group 1–9. Pressing it twice quickly centers the camera on the group. |
 | Arrows / W A S D | Pan the camera |

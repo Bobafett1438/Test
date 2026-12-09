@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { SIM, UNITS } from '../../src/data';
 import { TileMap, Terrain } from '../../src/sim/map/tilemap';
 import { World } from '../../src/sim/world';
+import type { Entity } from '../../src/sim/world';
 import { worldOn } from './helpers';
 
 function scripted(seed: number, targetX: number): World {
@@ -80,7 +81,7 @@ describe('World', () => {
     const m = new TileMap(128, 128);
     for (let y = 0; y < 127; y++) m.set(64, y, Terrain.Deep);
     const w = worldOn(m);
-    const units = [];
+    const units: Entity[] = [];
     for (let i = 0; i < 10; i++) units.push(w.spawnUnit('rome_militia', 0, 10.5 + (i % 5), 5.5 + Math.floor(i / 5)));
     const [a, b, ...rest] = units;
     w.issue({ kind: 'move', ids: units.map((u) => u.id), x: 120, y: 5 });
@@ -155,6 +156,68 @@ describe('World', () => {
     expect(sawFirst).toBe(true);
     expect(Math.hypot(e.x - 15.5, e.y - 15.5)).toBeLessThan(0.2);
     expect(e.mover!.goal).toBeNull();
+  });
+
+  it('queued orders form a FIFO: a group queued to A then B visits A, then ends at B', () => {
+    const w = worldOn(new TileMap(64, 64));
+    const units: Entity[] = [];
+    for (let i = 0; i < 9; i++) units.push(w.spawnUnit('rome_militia', 0, 5.5 + (i % 3), 5.5 + Math.floor(i / 3)));
+    const ids = units.map((u) => u.id);
+    w.issue({ kind: 'move', ids, x: 20, y: 6 });
+    w.issue({ kind: 'move', ids, x: 20, y: 40, queued: true });
+    w.issue({ kind: 'move', ids, x: 45, y: 40, queued: true });
+    const sawA = new Set<number>();
+    const idle = () => units.every((u) => !u.mover!.pathPending && u.mover!.goal === null);
+    let t = 0;
+    for (; t < 3000 && (t === 0 || !idle()); t++) {
+      w.step();
+      for (const u of units) if (Math.hypot(u.x - 20.5, u.y - 40.5) < 3) sawA.add(u.id);
+    }
+    expect(idle()).toBe(true);
+    expect(sawA.size).toBe(units.length);
+    for (const u of units) expect(Math.hypot(u.x - 45.5, u.y - 40.5)).toBeLessThan(3);
+  });
+
+  it('a 27-unit queued order arrives in formation: each unit reaches its own slot, none stacked', () => {
+    const w = worldOn(new TileMap(64, 64));
+    const units: Entity[] = [];
+    for (let i = 0; i < 27; i++) units.push(w.spawnUnit('rome_militia', 0, 5.5 + (i % 9), 5.5 + Math.floor(i / 9)));
+    const ids = units.map((u) => u.id);
+    w.issue({ kind: 'move', ids, x: 15, y: 20 });
+    w.issue({ kind: 'move', ids, x: 40, y: 40, queued: true });
+    const goal = new Map<number, { x: number; y: number }>();
+    const reached = new Map<number, string>();
+    const idle = () => units.every((u) => !u.mover!.pathPending && u.mover!.goal === null);
+    let t = 0;
+    for (; t < 2000 && (t === 0 || !idle()); t++) {
+      w.step();
+      for (const u of units) {
+        const g = u.mover!.goal;
+        if (g) goal.set(u.id, g);
+        else if (!u.mover!.pathPending && goal.has(u.id) && !reached.has(u.id)) {
+          const last = goal.get(u.id)!;
+          // arrived at a slot of the queued order (separation may already have nudged it)
+          if (Math.hypot(u.x - last.x, u.y - last.y) <= 0.4 && Math.hypot(last.x - 40.5, last.y - 40.5) < 5) {
+            reached.set(u.id, `${last.x},${last.y}`);
+          }
+        }
+      }
+    }
+    expect(idle()).toBe(true);
+    expect(reached.size).toBe(units.length);
+    expect(new Set(reached.values()).size).toBe(units.length);
+    let minDist = Infinity;
+    for (let i = 0; i < units.length; i++)
+      for (let j = i + 1; j < units.length; j++) minDist = Math.min(minDist, Math.hypot(units[i].x - units[j].x, units[i].y - units[j].y));
+    expect(minDist).toBeGreaterThan(0.45);
+  });
+
+  it('a queued order for an idle unit starts at once', () => {
+    const w = worldOn(new TileMap(32, 32));
+    const e = w.spawnUnit('rome_militia', 0, 5.5, 5.5);
+    w.issue({ kind: 'move', ids: [e.id], x: 10, y: 5, queued: true });
+    w.step();
+    expect(e.mover!.goal).toEqual({ x: 10.5, y: 5.5 });
   });
 
   it('prevX/prevY hold the position at the start of the tick', () => {

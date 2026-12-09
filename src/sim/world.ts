@@ -25,8 +25,8 @@ export interface Mover {
   /** Final destination (tile center), null when idle. */
   goal: Point | null;
   pathPending: boolean;
-  /** One queued destination (tile) processed after the current goal. */
-  queuedGoal: Point | null;
+  /** Queued destinations (this unit's formation slot tiles), taken in order after the current goal. */
+  queue: Point[];
   /** Set by movement when terrain stopped the unit short of its full step this tick. */
   blocked: boolean;
   /** Stuck detection state for the current order (see World.checkStuck). */
@@ -166,7 +166,7 @@ export class World {
         waypoints: [],
         goal: null,
         pathPending: false,
-        queuedGoal: null,
+        queue: [],
         blocked: false,
         track: newTrack(),
       },
@@ -236,18 +236,14 @@ export class World {
       for (const e of ents) this.cancel(e);
     } else {
       const target = this.map.clampTile(Math.floor(cmd.x), Math.floor(cmd.y));
-      const now: Entity[] = [];
-      for (const e of ents) {
-        const m = e.mover as Mover;
-        if (cmd.queued && (m.goal || m.pathPending)) m.queuedGoal = target;
-        else {
-          this.cancel(e);
-          now.push(e);
-        }
-      }
       for (const cls of MOVE_CLASSES) {
-        const members = now.filter((e) => (e.mover as Mover).moveClass === cls);
-        if (members.length) this.planGroup(members, cls, target);
+        const members = ents.filter((e) => (e.mover as Mover).moveClass === cls);
+        if (!members.length) continue;
+        if (cmd.queued) this.planQueued(members, cls, target);
+        else {
+          for (const e of members) this.cancel(e);
+          this.planGroup(members, cls, target);
+        }
       }
     }
     // drop requests whose members were all re-ordered
@@ -260,7 +256,7 @@ export class World {
     m.waypoints = [];
     m.goal = null;
     m.pathPending = false;
-    m.queuedGoal = null;
+    m.queue = [];
     m.track = newTrack();
   }
 
@@ -277,7 +273,93 @@ export class World {
     return inRegion ?? nearestPassable(this.map, cls, c, maxR) ?? c;
   }
 
-  private planGroup(members: Entity[], cls: MoveClass, rawTarget: Point): void {
+  /**
+   * Formation slots around `rawTarget` for `members`, each placed as it stands at `at(e)`:
+   * the nearest free slot in the formation frame (offset from the centroid, moved to the target).
+   * Null when no member stands in a region of `cls`.
+   */
+  private assignSlots(
+    members: Entity[],
+    cls: MoveClass,
+    rawTarget: Point,
+    at: (e: Entity) => Point,
+  ): { region: number; target: Point; slots: Point[] } | null {
+    let cx = 0;
+    let cy = 0;
+    for (const e of members) {
+      const p = at(e);
+      cx += p.x;
+      cy += p.y;
+    }
+    cx /= members.length;
+    cy /= members.length;
+
+    // the group's region is that of the member closest to the centroid
+    let region = -1;
+    let bestD = Infinity;
+    for (const e of members) {
+      const p = at(e);
+      const d = Math.hypot(p.x - cx, p.y - cy);
+      const r = this.regionOf(cls, p);
+      if (d < bestD && r >= 0) {
+        bestD = d;
+        region = r;
+      }
+    }
+    if (region < 0) return null;
+    const target = this.snap(cls, region, rawTarget);
+    const free = formationSlots(this.map, cls, target, members.length, { labels: this.regions[cls], id: region });
+    const taken = new Uint8Array(free.length);
+    const slots: Point[] = [];
+    for (const e of members) {
+      const p = at(e);
+      const wx = target.x + 0.5 + (p.x - cx);
+      const wy = target.y + 0.5 + (p.y - cy);
+      let k = -1;
+      let kd = Infinity;
+      for (let i = 0; i < free.length; i++) {
+        if (taken[i]) continue;
+        const d = (free[i].x + 0.5 - wx) ** 2 + (free[i].y + 0.5 - wy) ** 2;
+        if (d < kd) {
+          kd = d;
+          k = i;
+        }
+      }
+      if (k >= 0) taken[k] = 1;
+      slots.push(k >= 0 ? free[k] : target);
+    }
+    return { region, target, slots };
+  }
+
+  /**
+   * Shift-order: busy members append their own formation slot to their queue; idle members
+   * start at once. Slots are assigned as a group, each member placed where it will be when the
+   * order starts (its last queued slot, else its goal, else where it stands), so the formation
+   * carries over and no two members share a slot.
+   */
+  private planQueued(members: Entity[], cls: MoveClass, target: Point): void {
+    const at = (e: Entity): Point => {
+      const m = e.mover as Mover;
+      if (m.queue.length) return center(m.queue[m.queue.length - 1]);
+      return m.goal ?? e;
+    };
+    const plan = this.assignSlots(members, cls, target, at);
+    const idle: Entity[] = [];
+    const idleSlots: Point[] = [];
+    members.forEach((e, i) => {
+      const m = e.mover as Mover;
+      const slot = plan ? plan.slots[i] : target;
+      if (m.goal || m.pathPending) m.queue.push(slot);
+      else {
+        idle.push(e);
+        idleSlots.push(slot);
+      }
+    });
+    if (idle.length) this.planGroup(idle, cls, target, plan ? idleSlots : undefined);
+  }
+
+  /** Moves `members` to `rawTarget` in formation (`slots`: preassigned per member). */
+  private planGroup(members: Entity[], cls: MoveClass, rawTarget: Point, slots?: Point[]): void {
     let cx = 0;
     let cy = 0;
     for (const e of members) {
@@ -287,43 +369,17 @@ export class World {
     cx /= members.length;
     cy /= members.length;
 
-    // the group's region is that of the member closest to the centroid
-    let anchor: Entity | null = null;
-    let bestD = Infinity;
-    for (const e of members) {
-      const d = Math.hypot(e.x - cx, e.y - cy);
-      if (d < bestD && this.regionOf(cls, e) >= 0) {
-        bestD = d;
-        anchor = e;
-      }
-    }
-    if (!anchor) {
+    const plan = this.assignSlots(members, cls, rawTarget, (e) => e);
+    if (!plan) {
       for (const e of members) this.requestIndividual(e, rawTarget);
       return;
     }
-    const region = this.regionOf(cls, anchor);
-    const target = this.snap(cls, region, rawTarget);
-    const slots = formationSlots(this.map, cls, target, members.length, { labels: this.regions[cls], id: region });
+    const { region, target } = plan;
     const start = this.snap(cls, region, tileOf({ x: cx, y: cy }));
     const req: PathRequest = { cls, from: start, to: target, members: [], group: true, repath: false, search: null };
-    const taken = new Uint8Array(slots.length);
 
-    for (const e of members) {
-      // nearest free slot, measured in the formation frame (unit offset from centroid, moved to the target)
-      const wx = target.x + 0.5 + (e.x - cx);
-      const wy = target.y + 0.5 + (e.y - cy);
-      let k = -1;
-      let kd = Infinity;
-      for (let i = 0; i < slots.length; i++) {
-        if (taken[i]) continue;
-        const d = (slots[i].x + 0.5 - wx) ** 2 + (slots[i].y + 0.5 - wy) ** 2;
-        if (d < kd) {
-          kd = d;
-          k = i;
-        }
-      }
-      const slot = k >= 0 ? slots[k] : target;
-      if (k >= 0) taken[k] = 1;
+    members.forEach((e, i) => {
+      const slot = slots ? slots[i] : plan.slots[i];
       if (this.regionOf(cls, e) !== region || Math.hypot(e.x - cx, e.y - cy) > GROUP_RADIUS) {
         this.requestIndividual(e, slot);
       } else {
@@ -333,7 +389,7 @@ export class World {
         req.members.push({ id: e.id, slot });
         this.pending.set(e.id, req);
       }
-    }
+    });
     if (req.members.length) this.queue.push(req);
   }
 
@@ -359,10 +415,8 @@ export class World {
   private arrive(e: Entity): void {
     const m = e.mover as Mover;
     m.track = newTrack();
-    const next = m.queuedGoal;
-    if (!next) return;
-    m.queuedGoal = null;
-    this.requestIndividual(e, next);
+    const next = m.queue.shift();
+    if (next) this.requestIndividual(e, next);
   }
 
   // ---- path queue ----
