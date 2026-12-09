@@ -1,16 +1,12 @@
 import Phaser from 'phaser';
-
-class BlankScene extends Phaser.Scene {
-  constructor() {
-    super('blank');
-  }
-}
+import { GameScene } from './render/GameScene';
 
 new Phaser.Game({
   type: Phaser.AUTO,
   parent: 'game',
-  width: window.innerWidth,
-  height: window.innerHeight,
-  backgroundColor: '#000000',
-  scene: [BlankScene],
+  scale: { mode: Phaser.Scale.RESIZE, width: '100%', height: '100%' },
+  backgroundColor: '#14210f',
+  scene: [GameScene],
+  render: { antialias: true, roundPixels: false },
+  input: { mouse: { preventDefaultWheel: true } },
 });
