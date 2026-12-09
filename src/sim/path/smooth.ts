@@ -2,7 +2,7 @@ import type { MoveClass } from '../../data';
 import type { TileMap } from '../map/tilemap';
 
 /** Supercover walk: every tile the segment between two tile centers touches must be passable. */
-function lineOfSight(map: TileMap, cls: MoveClass, a: { x: number; y: number }, b: { x: number; y: number }): boolean {
+export function lineOfSight(map: TileMap, cls: MoveClass, a: { x: number; y: number }, b: { x: number; y: number }): boolean {
   let x = a.x;
   let y = a.y;
   const dx = b.x - a.x;

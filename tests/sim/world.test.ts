@@ -1,0 +1,119 @@
+import { describe, it, expect } from 'vitest';
+import { SIM, UNITS } from '../../src/data';
+import { TileMap, Terrain } from '../../src/sim/map/tilemap';
+import { World } from '../../src/sim/world';
+import { worldOn } from './helpers';
+
+function scripted(seed: number, targetX: number): World {
+  const w = new World(seed);
+  const s = w.starts[0];
+  const ids: number[] = [];
+  for (let i = 0; i < 6; i++) ids.push(w.spawnUnit('rome_militia', 0, s.x + 0.5 + (i % 3), s.y + 0.5 + Math.floor(i / 3)).id);
+  const scout = w.spawnUnit('rome_scout', 0, s.x + 3.5, s.y - 2.5).id;
+  w.issue({ kind: 'move', ids, x: targetX, y: s.y + 10 });
+  for (let t = 0; t < 200; t++) {
+    if (t === 40) w.issue({ kind: 'move', ids: [scout], x: s.x - 5, y: s.y + 4 });
+    if (t === 90) w.issue({ kind: 'move', ids: ids.slice(0, 3), x: s.x, y: s.y, queued: true });
+    w.step();
+  }
+  return w;
+}
+
+describe('World', () => {
+  it('spawning assigns increasing ids and unit stats from data', () => {
+    const w = worldOn(new TileMap(16, 16));
+    const a = w.spawnUnit('rome_worker', 0, 2.5, 2.5);
+    const b = w.spawnUnit('rome_scout', 1, 4.5, 4.5);
+    const c = w.spawnUnit('rome_archer', 0, 6.5, 6.5);
+    expect(a.id).toBeLessThan(b.id);
+    expect(b.id).toBeLessThan(c.id);
+    expect(b.radius).toBe(UNITS.rome_scout.radius);
+    expect(b.mover?.speed).toBe(UNITS.rome_scout.speed);
+    expect(b.mover?.moveClass).toBe('land');
+    expect(w.entities.get(c.id)).toBe(c);
+  });
+
+  it('hash is deterministic for the same seed and commands, and differs when a command differs', () => {
+    const h1 = scripted(42, 30).hash();
+    const h2 = scripted(42, 30).hash();
+    const h3 = scripted(42, 31).hash();
+    expect(h1).toBe(h2);
+    expect(h1).not.toBe(h3);
+  });
+
+  it('50 move commands in one tick for the same 10 ids leave at most 10 pending path requests', () => {
+    // a long wall forces expensive searches that cannot all finish in one tick
+    const m = new TileMap(128, 128);
+    for (let y = 0; y < 127; y++) m.set(64, y, Terrain.Deep);
+    const w = worldOn(m);
+    const ids: number[] = [];
+    for (let i = 0; i < 10; i++) ids.push(w.spawnUnit('rome_militia', 0, 10.5, 5.5 + i * 10).id);
+    for (let k = 0; k < 50; k++) w.issue({ kind: 'move', ids, x: 120, y: 5 + k });
+    w.step();
+    expect(w.pendingPathRequests).toBeGreaterThan(0);
+    expect(w.pendingPathRequests).toBeLessThanOrEqual(10);
+    expect(w.lastTickExpanded).toBeLessThanOrEqual(SIM.pathBudget);
+    for (let t = 0; t < 400 && w.pendingPathRequests > 0; t++) {
+      w.step();
+      expect(w.lastTickExpanded).toBeLessThanOrEqual(SIM.pathBudget);
+    }
+    expect(w.pendingPathRequests).toBe(0);
+    for (const id of ids) expect(w.entities.get(id)!.mover!.pathPending).toBe(false);
+  });
+
+  it('a unit waiting on a pending path stays still', () => {
+    const m = new TileMap(128, 128);
+    for (let y = 0; y < 127; y++) m.set(64, y, Terrain.Deep);
+    const w = worldOn(m);
+    const ids: number[] = [];
+    for (let i = 0; i < 10; i++) ids.push(w.spawnUnit('rome_militia', 0, 10.5, 5.5 + i * 12).id);
+    w.issue({ kind: 'move', ids, x: 120, y: 5 });
+    w.step();
+    const waiting = ids.map((id) => w.entities.get(id)!).filter((e) => e.mover!.pathPending);
+    expect(waiting.length).toBeGreaterThan(0);
+    for (const e of waiting) expect([e.x, e.y]).toEqual([e.prevX, e.prevY]);
+  });
+
+  it('stop clears waypoints and the unit stays put', () => {
+    const w = worldOn(new TileMap(64, 64));
+    const e = w.spawnUnit('rome_militia', 0, 5.5, 5.5);
+    w.issue({ kind: 'move', ids: [e.id], x: 40, y: 40 });
+    for (let t = 0; t < 10; t++) w.step();
+    expect(e.mover!.waypoints.length).toBeGreaterThan(0);
+    w.issue({ kind: 'stop', ids: [e.id] });
+    w.step();
+    expect(e.mover!.waypoints).toEqual([]);
+    expect(e.mover!.goal).toBeNull();
+    expect(e.mover!.pathPending).toBe(false);
+    const { x, y } = e;
+    for (let t = 0; t < 10; t++) w.step();
+    expect([e.x, e.y]).toEqual([x, y]);
+  });
+
+  it('a queued move is processed after the current goal', () => {
+    const w = worldOn(new TileMap(64, 64));
+    const e = w.spawnUnit('rome_scout', 0, 5.5, 5.5);
+    w.issue({ kind: 'move', ids: [e.id], x: 15, y: 5 });
+    w.issue({ kind: 'move', ids: [e.id], x: 15, y: 15, queued: true });
+    let sawFirst = false;
+    for (let t = 0; t < 200; t++) {
+      w.step();
+      if (Math.hypot(e.x - 15.5, e.y - 5.5) < 0.2) sawFirst = true;
+    }
+    expect(sawFirst).toBe(true);
+    expect(Math.hypot(e.x - 15.5, e.y - 15.5)).toBeLessThan(0.2);
+    expect(e.mover!.goal).toBeNull();
+  });
+
+  it('prevX/prevY hold the position at the start of the tick', () => {
+    const w = worldOn(new TileMap(32, 32));
+    const e = w.spawnUnit('rome_militia', 0, 5.5, 5.5);
+    w.issue({ kind: 'move', ids: [e.id], x: 20, y: 5 });
+    w.step();
+    const before = e.x;
+    w.step();
+    expect(e.prevX).toBe(before);
+    expect(e.x).toBeGreaterThan(before);
+    expect(w.tick).toBe(2);
+  });
+});
