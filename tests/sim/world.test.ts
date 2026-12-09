@@ -220,6 +220,38 @@ describe('World', () => {
     expect(e.mover!.goal).toEqual({ x: 10.5, y: 5.5 });
   });
 
+  it('remove() drops a unit with a pending path request: no throw, gone from entities and hash', () => {
+    const m = new TileMap(128, 128);
+    for (let y = 0; y < 127; y++) m.set(64, y, Terrain.Deep);
+    const w = worldOn(m);
+    const group: Entity[] = [];
+    for (let i = 0; i < 6; i++) group.push(w.spawnUnit('rome_militia', 0, 10.5 + i, 5.5));
+    const solo = w.spawnUnit('rome_scout', 0, 10.5, 60.5);
+    w.issue({ kind: 'move', ids: group.map((u) => u.id), x: 120, y: 5 });
+    w.issue({ kind: 'move', ids: [solo.id], x: 120, y: 60 });
+    w.step();
+    expect(group[0].mover!.pathPending).toBe(true);
+    expect(solo.mover!.pathPending).toBe(true);
+    const gone = group[0];
+    w.remove(gone.id);
+    w.remove(solo.id);
+    w.remove(9999); // unknown ids are ignored
+    expect(w.entities.has(gone.id)).toBe(false);
+    expect(w.entities.has(solo.id)).toBe(false);
+    for (let t = 0; t < 2000 && (t === 0 || w.pathQueueLength > 0); t++) w.step();
+    expect(w.pathQueueLength).toBe(0);
+    for (const u of group.slice(1)) expect(u.mover!.pathPending).toBe(false);
+    // removed units no longer move or contribute to the hash
+    const h = w.hash();
+    const { x, y } = gone;
+    gone.x += 5;
+    solo.y += 5;
+    expect(w.hash()).toBe(h);
+    gone.x = x;
+    w.step();
+    expect([gone.x, gone.y]).toEqual([x, y]);
+  });
+
   it('prevX/prevY hold the position at the start of the tick', () => {
     const w = worldOn(new TileMap(32, 32));
     const e = w.spawnUnit('rome_militia', 0, 5.5, 5.5);

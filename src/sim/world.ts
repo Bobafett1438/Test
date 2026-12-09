@@ -123,11 +123,15 @@ export class World {
   rng: Rng;
   map: TileMap;
   starts: Point[];
-  entities = new Map<number, Entity>();
+  /** Live entities by id. Read-only outside the world: use `spawnUnit` / `remove`. */
+  get entities(): ReadonlyMap<number, Entity> {
+    return this.byId;
+  }
   /** Path-search node expansions spent in the last `step()`; never above SIM.pathBudget. */
   lastTickExpanded = 0;
 
   private nextId = 1;
+  private readonly byId = new Map<number, Entity>();
   private readonly list: Entity[] = [];
   private readonly commands: Command[] = [];
   private queue: PathRequest[] = [];
@@ -171,9 +175,20 @@ export class World {
         track: newTrack(),
       },
     };
-    this.entities.set(e.id, e);
+    this.byId.set(e.id, e);
     this.list.push(e);
     return e;
+  }
+
+  /** Removes an entity: it leaves the world, the hash and any path request at once. Unknown ids are ignored. */
+  remove(id: number): void {
+    const e = this.byId.get(id);
+    if (!e) return;
+    this.byId.delete(id);
+    this.list.splice(this.list.indexOf(e), 1);
+    this.pending.delete(id);
+    for (const r of this.queue) r.members = r.members.filter((m) => m.id !== id);
+    this.queue = this.queue.filter((r) => this.alive(r));
   }
 
   issue(cmd: Command): void {
@@ -229,7 +244,7 @@ export class World {
   private apply(cmd: Command): void {
     const ents: Entity[] = [];
     for (const id of [...new Set(cmd.ids)].sort((a, b) => a - b)) {
-      const e = this.entities.get(id);
+      const e = this.byId.get(id);
       if (e?.mover) ents.push(e);
     }
     if (cmd.kind === 'stop') {
@@ -455,8 +470,9 @@ export class World {
   private completeIndividual(r: PathRequest, res: PathResult): void {
     const id = r.members[0].id;
     this.pending.delete(id);
-    const e = this.entities.get(id) as Entity;
-    const m = e.mover as Mover;
+    const e = this.byId.get(id);
+    if (!e?.mover) return;
+    const m = e.mover;
     const wps = smoothPath(this.map, r.cls, res.tiles);
     const here = tileOf(e);
     // a re-plan keeps the start tile center: from there every segment is in line of sight
@@ -475,8 +491,9 @@ export class World {
     for (const mem of r.members) {
       if (this.pending.get(mem.id) !== r) continue;
       this.pending.delete(mem.id);
-      const e = this.entities.get(mem.id) as Entity;
-      const m = e.mover as Mover;
+      const e = this.byId.get(mem.id);
+      if (!e?.mover) continue;
+      const m = e.mover;
       const route = shared.slice(1);
       const slotC = center(mem.slot);
       // replace the shared end (the formation center) with this unit's slot when in sight

@@ -66,7 +66,7 @@ describe('Selection', () => {
     const { w, a, b } = setup();
     const s = new Selection();
     s.set([a.id, b.id]);
-    w.entities.delete(a.id);
+    w.remove(a.id);
     s.prune(w);
     expect([...s.ids]).toEqual([b.id]);
   });
@@ -77,7 +77,7 @@ describe('ControlGroups', () => {
     const { w, a, b } = setup();
     const g = new ControlGroups(w);
     g.assign(1, [a.id, b.id]);
-    w.entities.delete(a.id);
+    w.remove(a.id);
     expect(g.recall(1)).toEqual([b.id]);
   });
   it('assign with an empty list clears the group, and unassigned groups recall empty', () => {
